@@ -359,6 +359,9 @@ EOF
 function setup_el10_desktop() {
   local hostname="$1" rdp_port="$2" user
   user=$(id -un) || return 1
+  if ! rpm -q epel-release >/dev/null 2>&1; then
+    sudo yum install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm" || return 1
+  fi
   install_required_tools || return 1
   configure_wsl_settings "${hostname}" || return 1
   sudo yum -y install gdm gnome-session-wayland-session gnome-shell \
