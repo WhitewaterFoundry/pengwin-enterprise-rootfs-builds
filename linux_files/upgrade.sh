@@ -203,7 +203,7 @@ for ((i = 0; i < length; i++)); do
       echo "Error: could not install the DNF versionlock plugin." >&2
       exit 1
     fi
-    if ! installed_mesa_info="$(sudo dnf info --installed mesa-libGL)"; then
+    if ! installed_mesa_info="$(rpm -qa --qf '%{VERSION}-%{RELEASE}\n' mesa-libGL)"; then
       echo "Error: could not query the installed Mesa packages." >&2
       exit 1
     fi
