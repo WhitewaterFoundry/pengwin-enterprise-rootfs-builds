@@ -17,9 +17,22 @@ if [ "$PS1" = "$DEFAULT_PROMPT" ]; then
   PS1="$DESIRED_PROMPT"
 fi
 
-export PS0='\[\e]133;C\e\\\]'
-export PS1='\[\e]133;D;$?\e\\\]\[\e]133;A\e\\\]'"${PS1}"'\[\e]9;9;"$(wslpath -w "${PWD}")"\e\\\]\[\e]133;B\e\\\]'
-export PS2=''
+# Do not export Bash-only prompts to nested shells, and avoid wrapping them twice.
+# shellcheck disable=SC2089
+case "${PS1}" in
+  *'133;A'*) ;;
+  *)
+    PS0='\[\e]133;C\e\\\]'
+    if command -v wslpath >/dev/null 2>&1; then
+      PS1='\[\e]133;D;$?\e\\\]\[\e]133;A\e\\\]'"${PS1}"'\[\e]9;9;"$(wslpath -w "${PWD}")"\e\\\]\[\e]133;B\e\\\]'
+    else
+      PS1='\[\e]133;D;$?\e\\\]\[\e]133;A\e\\\]'"${PS1}"'\[\e]133;B\e\\\]'
+    fi
+    ;;
+esac
+PS2='> '
+# shellcheck disable=SC2090,SC3045
+export -n PS0 PS1 PS2 2>/dev/null
 
 unset DEFAULT_PROMPT
 unset DESIRED_PROMPT

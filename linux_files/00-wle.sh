@@ -13,8 +13,50 @@ save_environment() {
 }
 
 setup_interop() {
-  # shellcheck disable=SC2155,SC2012
-  export WSL_INTEROP="$(ls -U /run/WSL/*_interop | tail -1)"
+  wsl_interop_previous="${WSL_INTEROP:-}"
+  wsl_interop_found=
+
+  if command -v cmd.exe >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    for wsl_interop_candidate in /run/WSL/1_interop "$wsl_interop_previous" /run/WSL/*_interop; do
+      [ -S "$wsl_interop_candidate" ] || continue
+      if WSL_INTEROP="$wsl_interop_candidate" timeout 3s cmd.exe /d /c exit 0 >/dev/null 2>&1; then
+        wsl_interop_found="$wsl_interop_candidate"
+        break
+      fi
+    done
+  else
+    # Without a Windows executable, socket liveness cannot be verified.
+    for wsl_interop_candidate in /run/WSL/1_interop "$wsl_interop_previous"; do
+      if [ -S "$wsl_interop_candidate" ]; then
+        wsl_interop_found="$wsl_interop_candidate"
+        break
+      fi
+    done
+  fi
+
+  if [ -n "$wsl_interop_found" ]; then
+    export WSL_INTEROP="$wsl_interop_found"
+  else
+    unset WSL_INTEROP
+  fi
+  unset wsl_interop_previous wsl_interop_candidate wsl_interop_found
+}
+
+restore_wsl_environment() {
+  [ -f "${systemd_saved_environment}" ] || return
+
+  # Import WSL settings only; remote desktops own their display and audio.
+  while IFS= read -r wsl_env_line; do
+    case "${wsl_env_line}" in
+      PATH=\'*\'|WSL_DISTRO_NAME=\'*\'|WSL_INTEROP=\'*\'|WSL_SYSTEMD_EXECUTION_ARGS=\'*\')
+        wsl_env_value="${wsl_env_line#*=}"
+        wsl_env_value="${wsl_env_value#\'}"
+        wsl_env_value="${wsl_env_value%\'}"
+        export "${wsl_env_line%%=*}=${wsl_env_value}"
+        ;;
+    esac
+  done <"${systemd_saved_environment}"
+  unset wsl_env_line wsl_env_value
 }
 
 define_xdg_environment() {
@@ -24,22 +66,22 @@ define_xdg_environment() {
   if [ -z "${XDG_DATA_HOME}" ]; then
     export XDG_DATA_HOME="${HOME}/.local/share"
   fi
-  mkdir -p "${XDG_DATA_HOME}"
+  mkdir -p "${XDG_DATA_HOME}" 2>/dev/null || true
 
   if [ -z "${XDG_CONFIG_HOME}" ]; then
     export XDG_CONFIG_HOME="${HOME}/.config"
   fi
-  mkdir -p "${XDG_CONFIG_HOME}"
+  mkdir -p "${XDG_CONFIG_HOME}" 2>/dev/null || true
 
   if [ -z "${XDG_STATE_HOME}" ]; then
     export XDG_STATE_HOME="${HOME}/.local/state"
   fi
-  mkdir -p "${XDG_STATE_HOME}"
+  mkdir -p "${XDG_STATE_HOME}" 2>/dev/null || true
 
   if [ -z "${XDG_CACHE_HOME}" ]; then
     export XDG_CACHE_HOME="${HOME}/.cache"
   fi
-  mkdir -p "${XDG_CACHE_HOME}"
+  mkdir -p "${XDG_CACHE_HOME}" 2>/dev/null || true
 
   if [ -z "${XDG_DATA_DIRS}" ]; then
     export XDG_DATA_DIRS="/usr/local/share:/usr/share"
@@ -50,15 +92,33 @@ define_xdg_environment() {
   fi
 }
 
+is_gnome_wayland_session() {
+  [ "${XDG_SESSION_TYPE:-}" = wayland ] &&
+    [ "${GDMSESSION:-}" = gnome ] &&
+    [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
+  case ":${XDG_CURRENT_DESKTOP:-}:" in
+    *:GNOME:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 setup_display() {
-  if [ -n "${XRDP_SESSION}" ]; then
-    # Restore the environment captured from a native WSL session.
-    if [ -f "${systemd_saved_environment}" ]; then
-      set -a
-      # shellcheck disable=SC1090
-      . "${systemd_saved_environment}"
-      set +a
+  if [ -n "${GNOME_REMOTE_DESKTOP_SESSION}" ] || [ -n "${KRDP_SESSION}" ] ||
+    is_gnome_wayland_session; then
+    restore_wsl_environment
+    if [ -d /run/WSL ]; then
+      setup_interop
     fi
+    if [ -n "${WSL_INTEROP}" ]; then
+      export WSL2=1
+    fi
+
+    # The desktop owns its display, audio, and Wayland sockets.
+    return
+  fi
+
+  if [ -n "${XRDP_SESSION}" ]; then
+    restore_wsl_environment
 
     # WSL_INTEROP is dynamic and the saved socket may no longer exist.
     # Always refresh it when possible.
@@ -71,10 +131,6 @@ setup_display() {
     fi
 
     unset WAYLAND_DISPLAY
-
-    if [ -n "$SYSTEMD_PID" ]; then
-      rm -f /run/user/"$(id -u)"/wayland* 2>/dev/null
-    fi
 
     if [ -z "${PULSE_SERVER}" ]; then
       pulseaudio \
@@ -138,6 +194,9 @@ setup_display() {
     fi
 
     # Enable external X display for WSL 2.
+    if ! command -v wslpath >/dev/null 2>&1; then
+      return
+    fi
     route_exec=$(wslpath 'C:\Windows\system32\route.exe')
 
     if route_exec_path=$(command -v route.exe 2>/dev/null); then
@@ -145,8 +204,8 @@ setup_display() {
     fi
 
     wsl2_d_tmp="$(
-      eval "$route_exec print 2> /dev/null" |
-        grep 0.0.0.0 |
+      "$route_exec" print 2>/dev/null |
+        grep -a 0.0.0.0 |
         head -1 |
         awk '{print $4}'
     )"
@@ -242,6 +301,37 @@ setup_dbus() {
   unset dbus_env_dir
 }
 
+show_welcome_message() {
+  case "$-" in
+    *i*) ;;
+    *) return ;;
+  esac
+
+  welcome_marker="${HOME}/.pengwin_enterprise_welcome_shown"
+  welcome_count=0
+
+  if [ -f "${welcome_marker}" ]; then
+    welcome_count=$(cat "${welcome_marker}" 2>/dev/null)
+    case "$welcome_count" in
+      ''|*[!0-9]*) welcome_count=0 ;;
+    esac
+    if [ "${welcome_count}" -ge 5 ]; then
+      unset welcome_marker welcome_count
+      return
+    fi
+  fi
+
+  echo
+  echo "Welcome to Pengwin Enterprise${VERSION_ID:+ (${VERSION_ID})}"
+  echo
+  echo " * Support: https://github.com/WhitewaterFoundry/pengwin-enterprise-rootfs-builds/issues"
+  echo
+
+  welcome_count=$((welcome_count + 1))
+  echo "${welcome_count}" >"${welcome_marker}" 2>/dev/null || true
+  unset welcome_marker welcome_count
+}
+
 main() {
   # Only the default WSL user should run this script.
   if ! (id -Gn | grep -c "adm.*wheel\|wheel.*adm" >/dev/null); then
@@ -251,6 +341,8 @@ main() {
   systemd_saved_environment="$HOME/.systemd.env"
 
   SYSTEMD_PID="$(ps -C systemd -o pid= | head -n1)"
+
+  define_xdg_environment
 
   setup_display
 
@@ -290,6 +382,9 @@ main() {
   # overwrite the environment we want them to consume.
   #
   if [ -z "${XRDP_SESSION}" ] &&
+    [ -z "${GNOME_REMOTE_DESKTOP_SESSION}" ] &&
+    [ -z "${KRDP_SESSION}" ] &&
+    ! is_gnome_wayland_session &&
     [ -z "${SSH_CONNECTION}" ] &&
     [ -n "${WSL_INTEROP}" ]; then
     save_environment
@@ -303,6 +398,9 @@ main() {
   # here could reintroduce values such as WAYLAND_DISPLAY.
   #
   if [ -z "${XRDP_SESSION}" ] &&
+    [ -z "${GNOME_REMOTE_DESKTOP_SESSION}" ] &&
+    [ -z "${KRDP_SESSION}" ] &&
+    ! is_gnome_wayland_session &&
     [ -z "${SSH_CONNECTION}" ] &&
     [ -n "$SYSTEMD_PID" ] &&
     [ "$SYSTEMD_PID" -eq 1 ] &&
@@ -320,14 +418,16 @@ main() {
   define_xdg_environment
 
   # Check if we have Windows Path.
-  if [ -z "$WIN_HOME" ] && (command -v cmd.exe >/dev/null 2>&1); then
+  if [ -z "$WIN_HOME" ] &&
+    command -v cmd.exe >/dev/null 2>&1 &&
+    command -v wslpath >/dev/null 2>&1; then
 
     # Create a symbolic link to the Windows home.
     #
     # Here has an issue: %HOMEDRIVE% might be using a custom set location.
     # Moving cmd to where Windows is installed might help: %SYSTEMDRIVE%.
     wHomeWinPath="$(
-      cmd.exe /c \
+      timeout 3s cmd.exe /d /c \
         'cd %SYSTEMDRIVE%\ && echo %HOMEDRIVE%%HOMEPATH%' \
         2>/dev/null |
         tr -d '\r'
@@ -336,25 +436,29 @@ main() {
     if [ ${#wHomeWinPath} -le 3 ]; then
       # wHomeWinPath contains something like H:\
       wHomeWinPath="$(
-        cmd.exe /c \
+        timeout 3s cmd.exe /d /c \
           'cd %SYSTEMDRIVE%\ && echo %USERPROFILE%' \
           2>/dev/null |
           tr -d '\r'
       )"
     fi
 
-    # shellcheck disable=SC2155
-    export WIN_HOME="$(wslpath -u "${wHomeWinPath}")"
+    if [ ${#wHomeWinPath} -gt 3 ]; then
+      # shellcheck disable=SC2155
+      export WIN_HOME="$(wslpath -u "${wHomeWinPath}")"
 
-    win_home_lnk="${HOME}/winhome"
-    if [ ! -e "${win_home_lnk}" ]; then
-      ln -s -f "${WIN_HOME}" "${win_home_lnk}" >/dev/null 2>&1
+      win_home_lnk="${HOME}/winhome"
+      if [ -n "${WIN_HOME}" ] && [ ! -e "${win_home_lnk}" ]; then
+        ln -s -f "${WIN_HOME}" "${win_home_lnk}" >/dev/null 2>&1
+      fi
     fi
 
     unset win_home_lnk
   fi
 
   unset systemd_saved_environment
+
+  show_welcome_message
 }
 
 main "$@"
