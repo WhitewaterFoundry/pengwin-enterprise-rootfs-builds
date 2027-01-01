@@ -305,8 +305,6 @@ function show_welcome_message
     echo
     echo "Welcome to Pengwin Enterprise"
     echo
-    echo " * Support: https://github.com/WhitewaterFoundry/pengwin-enterprise-rootfs-builds/issues"
-    echo
     set welcome_count (math "$welcome_count + 1")
     echo "$welcome_count" > "$welcome_marker" 2>/dev/null; or true
 end

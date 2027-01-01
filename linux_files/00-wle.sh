@@ -324,8 +324,6 @@ show_welcome_message() {
   echo
   echo "Welcome to Pengwin Enterprise${VERSION_ID:+ (${VERSION_ID})}"
   echo
-  echo " * Support: https://github.com/WhitewaterFoundry/pengwin-enterprise-rootfs-builds/issues"
-  echo
 
   welcome_count=$((welcome_count + 1))
   echo "${welcome_count}" >"${welcome_marker}" 2>/dev/null || true
