@@ -287,6 +287,8 @@ sudo curl -L -f "${base_url}/linux_files/local.conf" -o /etc/fonts/local.conf
 # Install additional scripts
 sudo curl -L -f "${base_url}/linux_files/install-desktop.sh" -o /usr/local/bin/install-desktop.sh
 sudo chmod +x /usr/local/bin/install-desktop.sh
+install_download prepare-wsl-x11.sh /usr/local/libexec/pengwin-prepare-wsl-x11 755 ||
+  echo "Warning: could not download the WSL X11 preparation helper; GNOME desktop setup may require a retry." >&2
 
 # Install support for SystemD
 sudo curl -L -f "${base_url}/linux_files/start-systemd.sudoers" -o /etc/sudoers.d/start-systemd

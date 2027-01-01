@@ -233,6 +233,17 @@ function install_epel_repository() {
 
 # WSLg mounts the X11 socket directory read-only; Xwayland needs its own socket.
 function install_wsl_x11_service() {
+  local helper_source="${BASH_SOURCE[0]%/*}/prepare-wsl-x11.sh"
+  if [[ -f ${helper_source} ]]; then
+    if ! sudo install -D -m 755 "${helper_source}" /usr/local/libexec/pengwin-prepare-wsl-x11; then
+      echo "Error: Failed to install the WSL X11 preparation helper" >&2
+      return 1
+    fi
+  elif [[ ! -x /usr/local/libexec/pengwin-prepare-wsl-x11 ]]; then
+    echo "Error: The WSL X11 preparation helper is missing; update the distribution and retry." >&2
+    return 1
+  fi
+
   if ! sudo tee /etc/systemd/system/pengwin-wsl-x11.service >/dev/null <<'EOF'
 [Unit]
 Description=Prepare X11 socket directory for WSL headless sessions
@@ -241,7 +252,7 @@ After=local-fs.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'if mountpoint -q /tmp/.X11-unix; then umount -l /tmp/.X11-unix; fi; if [ -L /tmp/.X11-unix ]; then rm -f /tmp/.X11-unix; fi; mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; if [ -S /mnt/wslg/.X11-unix/X0 ] && [ ! -e /tmp/.X11-unix/X0 ]; then ln -s /mnt/wslg/.X11-unix/X0 /tmp/.X11-unix/X0; fi'
+ExecStart=/usr/local/libexec/pengwin-prepare-wsl-x11
 
 [Install]
 WantedBy=multi-user.target

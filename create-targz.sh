@@ -82,6 +82,9 @@ cp "${origin_dir}"/linux_files/upgrade.sh "${build_dir}"/usr/local/bin/upgrade.s
 
 cp "${origin_dir}"/linux_files/install-desktop.sh "${build_dir}"/usr/local/bin/install-desktop.sh
 chmod +x "${build_dir}"/usr/local/bin/install-desktop.sh
+mkdir -p "${build_dir}"/usr/local/libexec
+cp "${origin_dir}"/linux_files/prepare-wsl-x11.sh "${build_dir}"/usr/local/libexec/pengwin-prepare-wsl-x11
+chmod +x "${build_dir}"/usr/local/libexec/pengwin-prepare-wsl-x11
 mkdir -p "${build_dir}"/usr/share/doc/pengwin-enterprise
 cp "${origin_dir}"/linux_files/desktop-setup.md "${build_dir}"/usr/share/doc/pengwin-enterprise/
 
